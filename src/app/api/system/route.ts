@@ -48,6 +48,49 @@ async function vaultCount(): Promise<number | null> {
   }
 }
 
+async function edgeSandbox(path: string) {
+  try {
+    const r = await fetch(`${EDGE}${path}`, {
+      headers: {
+        "X-Main-Agent-Token": process.env.MAIN_AGENT_TOKEN ?? "",
+      },
+      signal: AbortSignal.timeout(3500),
+    });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+const LOG_FILES: Record<string, string> = {
+  backend: "/tmp/langgraph-dev.log",
+  frontend: "/tmp/chat-ui.log",
+  tunnel: "/tmp/cloudflared-replica.log",
+};
+
+async function readLogs(source: string) {
+  // 日志源白名单：宿主机进程读 /tmp 日志文件；实验室容器只允许
+  // 当前 compose ps 里真实存在的名字，杜绝任意参数注入
+  try {
+    if (source in LOG_FILES) {
+      const text = await fs.readFile(LOG_FILES[source], "utf-8");
+      return { source, lines: text.split("\n").slice(-150) };
+    }
+    const ps = await dockerJson(["compose", "ps", "--format", "json"]);
+    const names = (ps ?? []).map((c: any) => c.Name);
+    if (!names.includes(source))
+      return { source, error: "unknown log source" };
+    const { stdout, stderr } = await run(
+      "docker",
+      ["logs", "--tail", "150", source],
+      { cwd: LAB, env: DOCKER_ENV, timeout: 8000, maxBuffer: 4 * 1024 * 1024 },
+    );
+    return { source, lines: (stdout + stderr).split("\n").slice(-150) };
+  } catch (e) {
+    return { source, error: String(e) };
+  }
+}
+
 async function edgeSkills() {
   // 主 agent 的技能库在 sandbox 里，只能经 edge 的主 agent 通道看
   try {
@@ -110,7 +153,11 @@ async function dockerJson(args: string[]) {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const logsSource = req.nextUrl.searchParams.get("logs");
+  if (logsSource) {
+    return NextResponse.json(await readLogs(logsSource));
+  }
   const [
     backendOk,
     edgeHealth,
@@ -127,6 +174,9 @@ export async function GET() {
     dbThreadIds,
     loginagentHealth,
     vaultEntries,
+    sbJournal,
+    sbSessions,
+    sbProcesses,
   ] = await Promise.all([
     jget(`${LG}/ok`),
     jget(`${EDGE}/health`),
@@ -143,6 +193,9 @@ export async function GET() {
     sqliteThreadIds(),
     jget(`${EDGE}/loginagent-health`),
     vaultCount(),
+    edgeSandbox("/sandbox/journal"),
+    edgeSandbox("/sandbox/sessions"),
+    edgeSandbox("/sandbox/processes"),
   ]);
 
   let orchestrator: unknown = null;
@@ -175,6 +228,11 @@ export async function GET() {
       loginagent: !!loginagentHealth,
     },
     sandboxSkills: skills,
+    sandboxDetail: {
+      journal: sbJournal?.entries ?? null,
+      sessions: sbSessions?.sessions ?? null,
+      processes: sbProcesses?.processes ?? null,
+    },
     policy: policy?.policy ?? null,
     auditTail: (audit?.audit ?? []).slice(-15).reverse(),
     inbox: { total: inboxList.length, byFrom },

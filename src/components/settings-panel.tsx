@@ -442,6 +442,62 @@ function ConnectorsSection({
   );
 }
 
+function LogViewer({
+  source,
+  label = "查看日志",
+}: {
+  source: string;
+  label?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [lines, setLines] = useState<string[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = async () => {
+    setErr(null);
+    try {
+      const r = await fetch(`/api/system?logs=${encodeURIComponent(source)}`);
+      const d = await r.json();
+      if (d.error) setErr(d.error);
+      else setLines(d.lines ?? []);
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
+  return (
+    <div className="mt-2">
+      <button
+        className="text-primary text-xs underline"
+        onClick={() => {
+          const n = !open;
+          setOpen(n);
+          if (n && lines === null) load();
+        }}
+      >
+        {open ? "收起日志" : label}
+      </button>
+      {open && (
+        <div className="mt-1">
+          <button
+            className="text-primary mb-1 text-xs underline"
+            onClick={load}
+          >
+            刷新
+          </button>
+          {err && <p className="text-destructive text-xs">{err}</p>}
+          {lines === null && !err && (
+            <p className="text-muted-foreground text-xs">读取中…</p>
+          )}
+          {lines && (
+            <pre className="bg-muted/50 max-h-64 overflow-auto rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap">
+              {lines.join("\n")}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ComputerSection({ sys }: { sys: Sys }) {
   const orch = sys?.orchestrator;
   return (
@@ -473,6 +529,68 @@ function ComputerSection({ sys }: { sys: Sys }) {
           }
         />
         <Row k="隔离" v="独立网络，只对 sentinel 开门；跑的代码伪造身份调 sentinel 会被拒" />
+        <Row
+          k="内部进程"
+          v={
+            sys?.sandboxDetail?.processes
+              ? sys.sandboxDetail.processes
+                  .map((x: any) => `${x.pid}: ${x.cmd.slice(0, 48)}`)
+                  .join(" · ") || "无"
+              : "不可达"
+          }
+        />
+      </Card>
+      <Card title="Sandbox 终端会话（实时）">
+        {sys?.sandboxDetail?.sessions?.length ? (
+          sys.sandboxDetail.sessions.map((ss: any) => (
+            <div key={ss.sid} className="mb-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-sm">
+                  session “{ss.sid}” · cwd {ss.cwd}
+                </span>
+                <Badge ok={!!ss.alive} text={ss.alive ? "存活" : "已死"} />
+              </div>
+              {ss.terminal ? (
+                <pre className="bg-muted/50 mt-1 max-h-56 overflow-auto rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap">
+                  {ss.terminal}
+                </pre>
+              ) : (
+                <p className="text-muted-foreground text-xs">暂无输出</p>
+              )}
+            </div>
+          ))
+        ) : (
+          <p className="text-muted-foreground text-sm">
+            暂无会话（在对话里让主 agent 用 sandbox_exec 带 session 跑一条命令，这里就会出现一个活终端）
+          </p>
+        )}
+      </Card>
+      <Card title="Sandbox 执行日志（最近）">
+        {sys?.sandboxDetail?.journal?.length ? (
+          sys.sandboxDetail.journal.slice(0, 15).map((e: any, i: number) => (
+            <div key={i} className="border-border border-b py-1.5 last:border-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs break-all">{e.label}</span>
+                <span className="shrink-0 text-xs">
+                  <Badge ok={e.exit === 0} text={`exit=${e.exit}`} /> {e.ms}ms
+                </span>
+              </div>
+              <p className="text-muted-foreground text-[11px]">
+                {new Date(e.ts * 1000).toLocaleTimeString("zh-CN", {
+                  hour12: false,
+                })}
+                {e.session ? ` · session=${e.session}` : " · 一次性"}
+              </p>
+              {e.preview ? (
+                <pre className="bg-muted/50 mt-1 max-h-24 overflow-auto rounded p-1.5 text-[11px] whitespace-pre-wrap">
+                  {e.preview}
+                </pre>
+              ) : null}
+            </div>
+          ))
+        ) : (
+          <p className="text-muted-foreground text-sm">暂无执行记录</p>
+        )}
       </Card>
       <Card title="编排层账本（orchestrator）">
         {orch ? (
@@ -798,9 +916,14 @@ function DevicesSection({ sys }: { sys: Sys }) {
   return (
     <div>
       <p className="text-muted-foreground mb-3 text-sm">
-        这台“VM”就是 compose 里的 8 个 cell，跑在你的 MacBook Air 上；
+        这台“VM”就是 compose 里的 9 个 cell，跑在你的 MacBook Air 上；
         编排层（后端、前端、控制面）在 VM 外的宿主机上。
       </p>
+      <Card title="宿主机进程日志（VM 之外）">
+        <Row k="后端 LangGraph" v={<LogViewer source="backend" />} />
+        <Row k="前端 Next.js" v={<LogViewer source="frontend" />} />
+        <Row k="固定隧道" v={<LogViewer source="tunnel" />} />
+      </Card>
       {(sys?.containers ?? []).map((c: any) => (
         <Card key={c.name}>
           <div className="flex items-center justify-between">
@@ -809,6 +932,7 @@ function DevicesSection({ sys }: { sys: Sys }) {
           </div>
           <Row k="服务" v={c.service} />
           <Row k="状态" v={c.status} />
+          <LogViewer source={c.name} />
         </Card>
       ))}
     </div>
