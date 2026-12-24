@@ -36,7 +36,7 @@ async function jget(url: string) {
 async function vaultCount(): Promise<number | null> {
   try {
     const base = process.env.VAULT_ADMIN_URL ?? "http://localhost:18081";
-    const r = await fetch(`${base}/entries`, {
+    const r = await fetch(`${base}/admin/entries`, {
       headers: { "X-Admin-Token": process.env.VAULT_ADMIN_TOKEN ?? "" },
       signal: AbortSignal.timeout(3500),
     });
