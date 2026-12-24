@@ -119,6 +119,16 @@ function usePref(key: string, initial: string) {
 
 export function SettingsPanel() {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    // 全站默认深色（对照 Muse 本体的样子）；用户在设置里选过则以其为准
+    const stored = localStorage.getItem("replica-appearance");
+    const mode = stored ?? "dark";
+    const dark =
+      mode === "dark" ||
+      (mode === "system" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", dark);
+  }, []);
   const [assistantName, setAssistantName] = useState("复刻版主 agent");
   useEffect(() => {
     const read = () =>
@@ -230,9 +240,8 @@ export function SettingsPanel() {
 
 function GeneralSection({ sys }: { sys: Sys }) {
   const [lang, setLang] = usePref("replica-lang", "简体中文");
-  const [appearance, setAppearance] = usePref("replica-appearance", "");
+  const [appearance, setAppearance] = usePref("replica-appearance", "dark");
   useEffect(() => {
-    // 没明确选过就不碰全站主题：打开设置页不许把整个应用翻黑
     if (!appearance) return;
     const root = document.documentElement;
     const dark =

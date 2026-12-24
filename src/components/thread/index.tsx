@@ -3,6 +3,12 @@ import { ReactNode, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useStreamContext } from "@/providers/Stream";
+import { createClient } from "@/providers/client";
+import {
+  SLASH_COMMANDS,
+  parseSlash,
+  runSlashSkill,
+} from "./slash-skills";
 import { useState, FormEvent } from "react";
 import { Button } from "../ui/button";
 import { Checkpoint, Message } from "@langchain/langgraph-sdk";
@@ -166,6 +172,70 @@ export function Thread() {
   const messages = stream.messages;
   const isLoading = stream.isLoading;
 
+  // ---- 斜杠技能：不经大模型，前端直调 /api/skills 在沙箱里执行，
+  // ---- 结果写回线程状态；本地回显保证即时可见，落盘后自动去重。
+  const [slashEcho, setSlashEcho] = useState<Message[]>([]);
+  const [slashIdx, setSlashIdx] = useState(0);
+  useEffect(() => {
+    setSlashEcho((prev) =>
+      prev.filter((m) => !stream.messages.some((sm) => sm.id === m.id)),
+    );
+  }, [stream.messages]);
+  const displayMessages = [
+    ...messages,
+    ...slashEcho.filter((m) => !messages.some((sm) => sm.id === m.id)),
+  ];
+  const slashTyping = input.match(/^\/(\S*)$/);
+  const slashMatches = slashTyping
+    ? SLASH_COMMANDS.filter((c) => c.name.startsWith(slashTyping[1]))
+    : [];
+
+  const handleSlash = async (text: string) => {
+    const parsed = parseSlash(text);
+    if (!parsed) {
+      toast.error("未知技能命令", {
+        description:
+          "可用：" + SLASH_COMMANDS.map((c) => "/" + c.name).join("  "),
+      });
+      return;
+    }
+    try {
+      const apiUrl =
+        (stream as any).apiUrl ?? process.env.NEXT_PUBLIC_API_URL;
+      const client = createClient(apiUrl, undefined, undefined);
+      let tid = threadId;
+      if (!tid) {
+        const t = await client.threads.create({
+          metadata: {
+            graph_id: process.env.NEXT_PUBLIC_ASSISTANT_ID ?? "agent",
+          },
+        });
+        tid = t.thread_id;
+        setThreadId(tid);
+      }
+      const human: Message = { id: uuidv4(), type: "human", content: text };
+      setSlashEcho((p) => [...p, human]);
+      const r = await runSlashSkill(parsed.cmd.skill, parsed.args);
+      const body = (r.output ?? "").trim() || "(无输出)";
+      const ai: Message = {
+        id: uuidv4(),
+        type: "ai",
+        content:
+          `**/${parsed.cmd.name}** · 沙箱技能 \`${parsed.cmd.skill}\`` +
+          `（exit=${r.exit}）\n\n\`\`\`\n${body}\n\`\`\``,
+      };
+      setSlashEcho((p) => [...p, ai]);
+      await client.threads.updateState(tid, {
+        values: { messages: [human, ai] },
+      });
+      const back = tid;
+      setThreadId(null);
+      setTimeout(() => setThreadId(back), 80);
+    } catch (e) {
+      toast.error("技能执行失败", { description: String(e) });
+    }
+  };
+
   const lastError = useRef<string | undefined>(undefined);
 
   const setThreadId = (id: string | null) => {
@@ -222,6 +292,13 @@ export function Thread() {
     e.preventDefault();
     if ((input.trim().length === 0 && contentBlocks.length === 0) || isLoading)
       return;
+    if (input.trim().startsWith("/")) {
+      const text = input.trim();
+      setInput("");
+      setContentBlocks([]);
+      void handleSlash(text);
+      return;
+    }
     setFirstTokenReceived(false);
 
     const newHumanMessage: Message = {
@@ -424,7 +501,7 @@ export function Thread() {
               contentClassName="pt-8 pb-16 max-w-3xl mx-auto flex flex-col gap-4 w-full"
               content={
                 <>
-                  {messages
+                  {displayMessages
                     .filter((m) => !m.id?.startsWith(DO_NOT_RENDER_ID_PREFIX))
                     .map((message, index) =>
                       message.type === "human" ? (
@@ -463,7 +540,7 @@ export function Thread() {
                     <div className="flex items-center gap-3">
                       <LangGraphLogoSVG className="h-8 flex-shrink-0" />
                       <h1 className="text-2xl font-semibold tracking-tight">
-                        Agent Chat
+                        Muse · 复刻版
                       </h1>
                     </div>
                   )}
@@ -479,6 +556,36 @@ export function Thread() {
                         : "border border-solid",
                     )}
                   >
+                    {slashMatches.length > 0 && (
+                      <div className="bg-popover absolute inset-x-0 bottom-full z-20 mb-2 overflow-hidden rounded-2xl border shadow-lg">
+                        {slashMatches.map((c, i) => (
+                          <button
+                            key={c.name}
+                            type="button"
+                            className={`block w-full px-4 py-2.5 text-left ${
+                              i === Math.min(slashIdx, slashMatches.length - 1)
+                                ? "bg-muted"
+                                : ""
+                            }`}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setInput(`/${c.name} `);
+                            }}
+                          >
+                            <span className="font-mono font-medium">
+                              /{c.name}
+                            </span>
+                            <span className="text-muted-foreground ml-3 text-sm">
+                              {c.desc}
+                              {c.argHint ? ` · 参数：${c.argHint}` : ""}
+                            </span>
+                          </button>
+                        ))}
+                        <div className="text-muted-foreground border-t px-4 py-1.5 text-xs">
+                          斜杠技能在沙箱里真执行，结果写回本线程（不经大模型）
+                        </div>
+                      </div>
+                    )}
                     <form
                       onSubmit={handleSubmit}
                       className="mx-auto grid max-w-3xl grid-rows-[1fr_auto] gap-2"
@@ -489,9 +596,39 @@ export function Thread() {
                       />
                       <textarea
                         value={input}
-                        onChange={(e) => setInput(e.target.value)}
+                        onChange={(e) => {
+                          setInput(e.target.value);
+                          setSlashIdx(0);
+                        }}
                         onPaste={handlePaste}
                         onKeyDown={(e) => {
+                          if (
+                            slashMatches.length > 0 &&
+                            (e.key === "ArrowDown" || e.key === "ArrowUp")
+                          ) {
+                            e.preventDefault();
+                            setSlashIdx(
+                              (i) =>
+                                (i +
+                                  (e.key === "ArrowDown" ? 1 : -1) +
+                                  slashMatches.length) %
+                                slashMatches.length,
+                            );
+                            return;
+                          }
+                          if (
+                            slashMatches.length > 0 &&
+                            e.key === "Enter" &&
+                            !e.shiftKey
+                          ) {
+                            e.preventDefault();
+                            const c =
+                              slashMatches[
+                                Math.min(slashIdx, slashMatches.length - 1)
+                              ];
+                            if (c) setInput(`/${c.name} `);
+                            return;
+                          }
                           if (
                             e.key === "Enter" &&
                             !e.shiftKey &&
@@ -504,7 +641,7 @@ export function Thread() {
                             form?.requestSubmit();
                           }
                         }}
-                        placeholder="Type your message..."
+                        placeholder="输入消息，或按 / 唤出沙箱技能…"
                         className="field-sizing-content resize-none border-none bg-transparent p-3.5 pb-0 shadow-none ring-0 outline-none focus:ring-0 focus:outline-none"
                       />
 

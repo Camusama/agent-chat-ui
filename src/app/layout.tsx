@@ -11,7 +11,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Agent Chat",
+  title: "Muse · 复刻版",
   description: "Agent Chat UX by LangChain",
 };
 
