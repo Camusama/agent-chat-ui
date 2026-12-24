@@ -225,6 +225,15 @@ export function Thread() {
           `（exit=${r.exit}）\n\n\`\`\`\n${body}\n\`\`\``,
       };
       setSlashEcho((p) => [...p, ai]);
+      // 已存在的线程可能没有 graph_id 元数据（不是由本函数创建的），
+      // updateState 会因此被服务器拒绝；先补上再写回。
+      await client.threads
+        .update(tid, {
+          metadata: {
+            graph_id: process.env.NEXT_PUBLIC_ASSISTANT_ID ?? "agent",
+          },
+        })
+        .catch(() => {});
       await client.threads.updateState(tid, {
         values: { messages: [human, ai] },
       });
