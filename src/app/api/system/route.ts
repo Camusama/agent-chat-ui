@@ -33,6 +33,21 @@ async function jget(url: string) {
   }
 }
 
+async function vaultCount(): Promise<number | null> {
+  try {
+    const base = process.env.VAULT_ADMIN_URL ?? "http://localhost:18081";
+    const r = await fetch(`${base}/entries`, {
+      headers: { "X-Admin-Token": process.env.VAULT_ADMIN_TOKEN ?? "" },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return (d.entries ?? []).length;
+  } catch {
+    return null;
+  }
+}
+
 async function edgeSkills() {
   // 主 agent 的技能库在 sandbox 里，只能经 edge 的主 agent 通道看
   try {
@@ -110,6 +125,8 @@ export async function GET() {
     threads,
     skills,
     dbThreadIds,
+    loginagentHealth,
+    vaultEntries,
   ] = await Promise.all([
     jget(`${LG}/ok`),
     jget(`${EDGE}/health`),
@@ -124,6 +141,8 @@ export async function GET() {
     jpost(`${LG}/threads/search`, { limit: 50 }).catch(() => null),
     edgeSkills(),
     sqliteThreadIds(),
+    jget(`${EDGE}/loginagent-health`),
+    vaultCount(),
   ]);
 
   let orchestrator: unknown = null;
@@ -153,6 +172,7 @@ export async function GET() {
       edge: !!edgeHealth,
       controlPlane: !!connections,
       sandbox: skills !== null,
+      loginagent: !!loginagentHealth,
     },
     sandboxSkills: skills,
     policy: policy?.policy ?? null,
@@ -186,6 +206,7 @@ export async function GET() {
       return [...byId.values()];
     })(),
     checkpointDbBytes,
+    vaultEntries,
   });
 }
 

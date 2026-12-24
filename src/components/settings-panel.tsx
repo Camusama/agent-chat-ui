@@ -119,6 +119,16 @@ function usePref(key: string, initial: string) {
 
 export function SettingsPanel() {
   const [open, setOpen] = useState(false);
+  const [assistantName, setAssistantName] = useState("复刻版主 agent");
+  useEffect(() => {
+    const read = () =>
+      setAssistantName(
+        localStorage.getItem("replica-assistant-name") ?? "复刻版主 agent",
+      );
+    read();
+    window.addEventListener("replica-name-changed", read);
+    return () => window.removeEventListener("replica-name-changed", read);
+  }, []);
   const [section, setSection] = useState<SectionId>("general");
   const [sys, setSys] = useState<Sys>(null);
   const [loading, setLoading] = useState(false);
@@ -159,6 +169,8 @@ export function SettingsPanel() {
             <SheetTitle className="text-lg">设置</SheetTitle>
             <p className="text-muted-foreground mt-1 text-xs">
               Muse Network 复刻栈 · 本地版
+              <br />
+              当前助手：{assistantName}
             </p>
           </div>
           <nav className="flex-1 overflow-y-auto px-2 pb-4">
@@ -248,7 +260,7 @@ function GeneralSection({ sys }: { sys: Sys }) {
               : "不可达"
           }
         />
-        <Row k="安全盒条目" v={sys ? "见「安全存储」页" : "…"} />
+        <Row k="安全盒条目" v={sys?.vaultEntries != null ? `${sys.vaultEntries} 条` : "不可达"} />
         <Row
           k="收件箱消息"
           v={sys ? `${sys.inbox.total} 条（runtime mailbox）` : "…"}
@@ -272,7 +284,9 @@ function GeneralSection({ sys }: { sys: Sys }) {
           ))}
         </div>
         <p className="text-muted-foreground mt-2 text-xs">
-          界面语言偏好（本地保存）。主 agent 的对话语言跟随你的消息。
+          这个偏好真实生效于：语音输入的识别语言、声音页的朗读语言。
+          全站界面文字是上游模板的原文，没有做国际化，这里不冒充。
+          主 agent 的对话语言跟随你的消息。
         </p>
       </Card>
       <Card title="外观">
@@ -302,11 +316,11 @@ function BrowserSection({ sys }: { sys: Sys }) {
     <div>
       <Card title="登录填充通道">
         <Row
-          k="登录代理"
+          k="登录代理（loginagent 本人）"
           v={
             <Badge
-              ok={!!sys?.health?.edge}
-              text={sys?.health?.edge ? "通道可用" : "不可达"}
+              ok={!!sys?.health?.loginagent}
+              text={sys?.health?.loginagent ? "在线" : "离线"}
             />
           }
         />
@@ -472,36 +486,40 @@ function ComputerSection({ sys }: { sys: Sys }) {
   );
 }
 
-const VOLUME_MAP: [string, string, string][] = [
-  ["home_data", "runtime-cell", "/home（家目录：收件箱、聊天记录）"],
-  ["authd_secrets", "authd", "/secrets（只有它能挂）"],
-  ["state_data", "sentinel", "/state（审批登记+审计）"],
-  ["bob_share / alice_share", "各 peer", "/share（只读）"],
-  ["bob_mail / alice_mail", "各 peer", "/mail（自己的信箱）"],
-  ["sandbox_ws", "sandbox", "/workspace（任务工作区与产物）"],
-  ["sandbox_skills", "sandbox", "/skills（技能库，存好的脚本）"],
-];
+const VOLUME_INFO: Record<string, [string, string]> = {
+  home_data: ["runtime-cell", "/home（家目录：收件箱、聊天记录）"],
+  authd_secrets: ["authd", "/secrets（只有它能挂）"],
+  state_data: ["sentinel", "/state（审批登记+审计）"],
+  bob_share: ["peer-bob", "/share（只读）"],
+  alice_share: ["peer-alice", "/share（只读）"],
+  bob_mail: ["peer-bob", "/mail（自己的信箱）"],
+  alice_mail: ["peer-alice", "/mail（自己的信箱）"],
+  sandbox_ws: ["sandbox", "/workspace（任务工作区与产物）"],
+  sandbox_skills: ["sandbox", "/skills（技能库）"],
+};
 
 function FilesystemSection({ sys }: { sys: Sys }) {
+  const vols: string[] = sys?.volumes ?? [];
   return (
     <div>
       <p className="text-muted-foreground mb-3 text-sm">
         隔离不靠自觉，靠卷分区：谁挂哪块卷是写死在 compose 里的，
-        peer 碰不到家目录，更碰不到密钥卷。
+        peer 碰不到家目录，更碰不到密钥卷。下面每一行都是 docker 里
+        此刻真实存在的卷，对照表只负责解释它归谁、用在哪。
       </p>
-      {VOLUME_MAP.map(([v, who, what]) => (
-        <Card key={v}>
-          <Row k={v} v={`${who} · ${what}`} />
-          <Row
-            k="实际存在"
-            v={
-              sys?.volumes?.some((x: string) => x.includes(v.split(" ")[0]))
-                ? "是"
-                : "见 docker volume ls"
-            }
-          />
-        </Card>
-      ))}
+      {vols.map((full) => {
+        const short = full.replace(/^hatch-os-lab_/, "");
+        const info = VOLUME_INFO[short];
+        return (
+          <Card key={full}>
+            <Row k={short} v={info ? `${info[0]} · ${info[1]}` : "未登记用途"} />
+            <Row k="docker 卷名" v={full} />
+          </Card>
+        );
+      })}
+      {vols.length === 0 && (
+        <p className="text-muted-foreground text-sm">卷列表不可达</p>
+      )}
     </div>
   );
 }
@@ -524,7 +542,8 @@ function VoiceInputSection() {
       return;
     }
     const rec = new SR();
-    rec.lang = "zh-CN";
+    rec.lang =
+      localStorage.getItem("replica-lang") === "English" ? "en-US" : "zh-CN";
     rec.interimResults = true;
     rec.onresult = (e: any) => {
       const s = Array.from(e.results)
@@ -853,7 +872,14 @@ function DataSection({ sys, refresh }: { sys: Sys; refresh: () => void }) {
 }
 
 function VoiceAvatarSection() {
-  const [name, setName] = usePref("replica-assistant-name", "复刻版主 agent");
+  const [name, setNameRaw] = usePref(
+    "replica-assistant-name",
+    "复刻版主 agent",
+  );
+  const setName = (v: string) => {
+    setNameRaw(v);
+    window.dispatchEvent(new Event("replica-name-changed"));
+  };
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [voiceName, setVoiceName] = useState("");
   useEffect(() => {
@@ -869,7 +895,11 @@ function VoiceAvatarSection() {
     );
     const v = voices.find((x) => x.name === voiceName);
     if (v) u.voice = v;
-    u.lang = v?.lang ?? "zh-CN";
+    u.lang =
+      v?.lang ??
+      (localStorage.getItem("replica-lang") === "English"
+        ? "en-US"
+        : "zh-CN");
     window.speechSynthesis?.speak(u);
   };
   return (
