@@ -152,7 +152,7 @@ export function SettingsPanel() {
       </SheetTrigger>
       <SheetContent
         side="left"
-        className="flex w-[min(920px,96vw)] max-w-none flex-row gap-0 p-0"
+        className="flex w-[96vw] max-w-[920px] flex-row gap-0 p-0 sm:max-w-[920px]"
       >
         <div className="flex w-52 shrink-0 flex-col border-r">
           <div className="p-4 pb-2">
@@ -218,8 +218,10 @@ export function SettingsPanel() {
 
 function GeneralSection({ sys }: { sys: Sys }) {
   const [lang, setLang] = usePref("replica-lang", "简体中文");
-  const [appearance, setAppearance] = usePref("replica-appearance", "system");
+  const [appearance, setAppearance] = usePref("replica-appearance", "");
   useEffect(() => {
+    // 没明确选过就不碰全站主题：打开设置页不许把整个应用翻黑
+    if (!appearance) return;
     const root = document.documentElement;
     const dark =
       appearance === "dark" ||
@@ -371,6 +373,15 @@ function ConnectorsSection({
             />
           }
         />
+        <Row
+          k="Sandbox（执行面）"
+          v={
+            <Badge
+              ok={!!sys?.health?.sandbox}
+              text={sys?.health?.sandbox ? "在线" : "离线"}
+            />
+          }
+        />
       </Card>
       <div className="mb-2 font-medium">连接（控制面注册表）</div>
       {(sys?.connections ?? []).map((c: any) => (
@@ -417,6 +428,29 @@ function ComputerSection({ sys }: { sys: Sys }) {
         <Row k="ask_peer" v="经 Peer Transport 加密通道问 bob / alice" />
         <Row k="message_peer" v="propose → 审查 → 凭哈希发送；扣下时弹审批卡" />
       </Card>
+      <Card title="Sandbox（隔离执行面）">
+        <Row
+          k="状态"
+          v={
+            <Badge
+              ok={!!sys?.health?.sandbox}
+              text={sys?.health?.sandbox ? "在线" : "离线"}
+            />
+          }
+        />
+        <Row k="工具" v="sandbox_exec（持久会话）/ save_skill / run_skill / list_skills" />
+        <Row
+          k="技能库"
+          v={
+            sys?.sandboxSkills
+              ? sys.sandboxSkills
+                  .map((x: any) => `${x.name}（${x.bytes}B）`)
+                  .join("、") || "空"
+              : "不可达"
+          }
+        />
+        <Row k="隔离" v="独立网络，只对 sentinel 开门；跑的代码伪造身份调 sentinel 会被拒" />
+      </Card>
       <Card title="编排层账本（orchestrator）">
         {orch ? (
           <>
@@ -444,6 +478,8 @@ const VOLUME_MAP: [string, string, string][] = [
   ["state_data", "sentinel", "/state（审批登记+审计）"],
   ["bob_share / alice_share", "各 peer", "/share（只读）"],
   ["bob_mail / alice_mail", "各 peer", "/mail（自己的信箱）"],
+  ["sandbox_ws", "sandbox", "/workspace（任务工作区与产物）"],
+  ["sandbox_skills", "sandbox", "/skills（技能库，存好的脚本）"],
 ];
 
 function FilesystemSection({ sys }: { sys: Sys }) {

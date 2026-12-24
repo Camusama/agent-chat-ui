@@ -33,6 +33,41 @@ async function jget(url: string) {
   }
 }
 
+async function edgeSkills() {
+  // 主 agent 的技能库在 sandbox 里，只能经 edge 的主 agent 通道看
+  try {
+    const r = await fetch(`${EDGE}/sandbox/skills`, {
+      headers: {
+        "X-Main-Agent-Token": process.env.MAIN_AGENT_TOKEN ?? "",
+      },
+      signal: AbortSignal.timeout(3500),
+    });
+    return r.ok ? (await r.json()).skills ?? [] : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sqliteThreadIds(): Promise<string[]> {
+  // 线程列表的真正数据源是 SQLite 检查点库：dev 服务器自己的
+  // 线程索引是内存的，重启就丢；从库里读才完整（这正是落盘的意义）
+  try {
+    const db = path.join(BACKEND_DIR, "data", "checkpoints.db");
+    const { stdout } = await run(
+      "python3",
+      [
+        "-c",
+        "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); print(json.dumps([r[0] for r in c.execute('SELECT DISTINCT thread_id FROM checkpoints')]))",
+        db,
+      ],
+      { timeout: 8000 },
+    );
+    return JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+}
+
 async function jpost(url: string, body: unknown) {
   const r = await fetch(url, {
     method: "POST",
@@ -73,6 +108,8 @@ export async function GET() {
     containers,
     volumesRaw,
     threads,
+    skills,
+    dbThreadIds,
   ] = await Promise.all([
     jget(`${LG}/ok`),
     jget(`${EDGE}/health`),
@@ -85,6 +122,8 @@ export async function GET() {
     dockerJson(["compose", "ps", "--format", "json"]),
     dockerJson(["volume", "ls", "--format", "{{json .}}"]),
     jpost(`${LG}/threads/search`, { limit: 50 }).catch(() => null),
+    edgeSkills(),
+    sqliteThreadIds(),
   ]);
 
   let orchestrator: unknown = null;
@@ -113,7 +152,9 @@ export async function GET() {
       backend: !!backendOk,
       edge: !!edgeHealth,
       controlPlane: !!connections,
+      sandbox: skills !== null,
     },
+    sandboxSkills: skills,
     policy: policy?.policy ?? null,
     auditTail: (audit?.audit ?? []).slice(-15).reverse(),
     inbox: { total: inboxList.length, byFrom },
@@ -130,12 +171,20 @@ export async function GET() {
     })),
     volumes: (volumesRaw ?? []).map((v: any) => v.Name).filter(Boolean),
     orchestrator,
-    threads: (threads ?? []).map((t: any) => ({
-      id: t.thread_id,
-      createdAt: t.created_at,
-      updatedAt: t.updated_at,
-      status: t.status,
-    })),
+    threads: (() => {
+      // 后端搜索结果 ∪ SQLite 检查点库里的线程（后者重启不丢）
+      const byId = new Map<string, any>();
+      for (const t of threads ?? [])
+        byId.set(t.thread_id, {
+          id: t.thread_id,
+          createdAt: t.created_at,
+          updatedAt: t.updated_at,
+          status: t.status,
+        });
+      for (const id of dbThreadIds)
+        if (!byId.has(id)) byId.set(id, { id, fromDb: true });
+      return [...byId.values()];
+    })(),
     checkpointDbBytes,
   });
 }
