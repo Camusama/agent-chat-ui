@@ -558,7 +558,7 @@ export function Thread() {
                     )}
                   >
                     {slashMatches.length > 0 && (
-                      <div className="bg-popover mb-2 max-h-72 overflow-y-auto rounded-2xl border shadow-lg">
+                      <div className="bg-popover mb-2 max-h-96 overflow-y-auto rounded-2xl border shadow-lg">
                         {slashMatches.map((c, i) => (
                           <button
                             key={c.name}
