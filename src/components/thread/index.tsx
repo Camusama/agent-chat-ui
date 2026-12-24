@@ -462,6 +462,7 @@ export function Thread() {
                   }}
                 >
                   <LangGraphLogoSVG
+                    className="dark:invert"
                     width={32}
                     height={32}
                   />
@@ -538,7 +539,7 @@ export function Thread() {
                 <div className="sticky bottom-0 flex flex-col items-center gap-8 bg-background">
                   {!chatStarted && (
                     <div className="flex items-center gap-3">
-                      <LangGraphLogoSVG className="h-8 flex-shrink-0" />
+                      <LangGraphLogoSVG className="h-8 flex-shrink-0 dark:invert" />
                       <h1 className="text-2xl font-semibold tracking-tight">
                         Muse · 复刻版
                       </h1>
@@ -557,7 +558,7 @@ export function Thread() {
                     )}
                   >
                     {slashMatches.length > 0 && (
-                      <div className="bg-popover absolute inset-x-0 bottom-full z-20 mb-2 overflow-hidden rounded-2xl border shadow-lg">
+                      <div className="bg-popover mb-2 max-h-72 overflow-y-auto rounded-2xl border shadow-lg">
                         {slashMatches.map((c, i) => (
                           <button
                             key={c.name}

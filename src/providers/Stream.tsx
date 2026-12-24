@@ -182,7 +182,7 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
         <div className="animate-in fade-in-0 zoom-in-95 bg-background flex max-w-3xl flex-col rounded-lg border shadow-lg">
           <div className="mt-14 flex flex-col gap-2 border-b p-6">
             <div className="flex flex-col items-start gap-2">
-              <LangGraphLogoSVG className="h-7" />
+              <LangGraphLogoSVG className="h-7 dark:invert" />
               <h1 className="text-xl font-semibold tracking-tight">
                 Muse · 复刻版
               </h1>
