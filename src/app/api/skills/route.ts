@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
   const { skill, args } = await req.json();
   try {
     const list = await edge("/sandbox/skills");
-    const known = (list.skills ?? []).some((s: any) => s.name.replace(/\.py$/, "") === skill);
+    const known = (list.skills ?? []).some((s: any) => s.name.replace(/\.py$/, "") === skill.replace(/\.py$/, ""));
     if (!known)
       return NextResponse.json(
         { error: `技能库里没有 ${skill}` },
