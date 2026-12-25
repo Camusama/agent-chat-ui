@@ -9,6 +9,7 @@ import {
   parseSlash,
   runSlashSkill,
 } from "./slash-skills";
+import { VoiceMode } from "./voice-mode";
 import { useState, FormEvent } from "react";
 import { Button } from "../ui/button";
 import { Checkpoint, Message } from "@langchain/langgraph-sdk";
@@ -28,6 +29,7 @@ import {
   SquarePen,
   XIcon,
   Plus,
+  Mic,
 } from "lucide-react";
 import { useQueryState, parseAsBoolean } from "nuqs";
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
@@ -171,6 +173,33 @@ export function Thread() {
   const stream = useStreamContext();
   const messages = stream.messages;
   const isLoading = stream.isLoading;
+
+  // ---- 语音模式：同一个 agent、同一个线程，语音转文字进线程、回复朗读出来
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const sendTextMessage = (text: string) => {
+    const newHumanMessage: Message = {
+      id: uuidv4(),
+      type: "human",
+      content: [{ type: "text", text }] as Message["content"],
+    };
+    const toolMessages = ensureToolCallsHaveResponses(stream.messages);
+    stream.submit(
+      { messages: [...toolMessages, newHumanMessage] },
+      {
+        streamMode: ["values"],
+        streamSubgraphs: true,
+        streamResumable: true,
+        optimisticValues: (prev) => ({
+          ...prev,
+          messages: [
+            ...(prev.messages ?? []),
+            ...toolMessages,
+            newHumanMessage,
+          ],
+        }),
+      },
+    );
+  };
 
   // ---- 斜杠技能：不经大模型，前端直调 /api/skills 在沙箱里执行，
   // ---- 结果写回线程状态；本地回显保证即时可见，落盘后自动去重。
@@ -688,11 +717,19 @@ export function Thread() {
                           accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"
                           className="hidden"
                         />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="ml-auto"
+                          onClick={() => setVoiceOpen(true)}
+                        >
+                          <Mic className="h-4 w-4" />
+                          语音模式
+                        </Button>
                         {stream.isLoading ? (
                           <Button
                             key="stop"
                             onClick={() => stream.stop()}
-                            className="ml-auto"
                           >
                             <LoaderCircle className="h-4 w-4 animate-spin" />
                             Cancel
@@ -700,7 +737,7 @@ export function Thread() {
                         ) : (
                           <Button
                             type="submit"
-                            className="ml-auto shadow-md transition-all"
+                            className="shadow-md transition-all"
                             disabled={
                               isLoading ||
                               (!input.trim() && contentBlocks.length === 0)
@@ -717,6 +754,14 @@ export function Thread() {
             />
           </StickToBottom>
         </motion.div>
+        {voiceOpen && (
+          <VoiceMode
+            messages={stream.messages}
+            isLoading={stream.isLoading}
+            onSendText={sendTextMessage}
+            onClose={() => setVoiceOpen(false)}
+          />
+        )}
         <div className="relative flex flex-col border-l">
           <div className="absolute inset-0 flex min-w-[30vw] flex-col">
             <div className="grid grid-cols-[1fr_auto] border-b p-4">
