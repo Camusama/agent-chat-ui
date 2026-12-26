@@ -326,7 +326,7 @@ export function VoiceMode({
               phase === "listening" && "animate-pulse bg-red-500",
               phase === "speaking" && "bg-blue-500",
               (phase === "recognizing" || phase === "thinking") &&
-                "bg-gray-400",
+                "bg-muted-foreground",
               phase === "error" && "bg-amber-500",
             )}
             aria-label="麦克风"
