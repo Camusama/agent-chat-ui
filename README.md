@@ -252,3 +252,8 @@ const streamValue = useTypedStream({
   },
 });
 ```
+
+
+---
+
+**本仓库已合并入单仓库 [Camusama/hatch-os-lab](https://github.com/Camusama/hatch-os-lab)，后续开发都在那边进行；本仓库冻结，仅作历史记录。**
